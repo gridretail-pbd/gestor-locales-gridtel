@@ -95,6 +95,8 @@ table.mini td{padding:4px 6px;border-bottom:1px solid #F0F2F6}
 .muted{color:var(--ink3);font-size:11.5px}
 .leaflet-container{font:inherit}
 .opicon{width:20px;height:20px;border-radius:50%;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:800;color:#fff}
+.mexicon{width:34px;height:20px;border-radius:5px;background:var(--mov,#009FE3);border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center;font-size:9.5px;font-weight:900;letter-spacing:.5px;color:#fff}
+.mexicon.obra{background:#B45309}
 #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#111826;color:#fff;font-size:13px;padding:9px 16px;border-radius:9px;opacity:0;transition:.25s;z-index:4000;pointer-events:none}
 </style>
 </head>
@@ -125,6 +127,7 @@ table.mini td{padding:4px 6px;border-bottom:1px solid #F0F2F6}
   <span class="chip on" data-layer="locales"><span class="sw" style="background:var(--accent)"></span>Locales</span>
   <span class="chip on" data-layer="clusters"><span class="sw" style="background:#0B6BCB"></span>Microclusters</span>
   <span class="chip" data-layer="tex"><span class="sw" style="background:var(--entel)"></span>Entel TEX</span>
+  <span class="chip on" data-layer="mex"><span class="sw" style="background:var(--mov)"></span>MEX abiertas</span>
   <span class="sep"></span>
   <span style="font-size:11px;color:var(--ink3);font-weight:700">OPERADORES:</span>
   <span class="chip" data-op="Movistar"><span class="sw" style="background:var(--mov)"></span>Movistar</span>
@@ -206,7 +209,7 @@ const DEMO = new URLSearchParams(location.search).has('demo');
 let sb = null, me = null, myRol = 'editor';
 let D = { clusters:[], tex:[], operadores:[], locales:[], pesos:{entorno:30,trafico:25,senales:20,operadores:15,condiciones:10} };
 let map, layers = {}, selLocal = null, tab = 'locales';
-let layerOn = { locales:true, clusters:true, tex:false };
+let layerOn = { locales:true, clusters:true, tex:false, mex:true };
 let opOn = { Movistar:false, Claro:false, Bitel:false, Entel:false };
 let pickingCoord = false;
 let pickLocalId = null;
@@ -303,6 +306,9 @@ const DEMO_DATA = {
     {nombre:'TE HUANDOY (demo)', distrito:'Los Olivos', eje:'Av. Proceres de Huandoy', direccion:'Av. Próceres de Huandoy 5004', lat:-11.9763, lon:-77.0832, ss_mayo:249, ss_junio:170, fraude:false, modulo:false, cerrada:false, confianza:'ALTA', cluster_nombre:'Huandoy - Pro (Los Olivos)'},
     {nombre:'TE NARANJAL (demo)', distrito:'Independencia', eje:'Av. Contisuyo 572', direccion:'Av. Contisuyo 572', lat:-11.9806, lon:-77.0585, ss_mayo:235, ss_junio:218, fraude:false, modulo:false, cerrada:false, confianza:'ALTA', cluster_nombre:'Naranjal - Panamericana (Independencia)'}
   ],
+  mex:[
+    {nombre:'MEX Huandoy (demo)', direccion:'Av. Próceres de Huandoy (Los Olivos)', distrito:'Los Olivos', lat:-11.9757, lon:-77.0838, estado:'abierta', fecha_apertura:'2026-11-04', operador_socio:'Gridtel', notas:'Punto demo'}
+  ],
   operadores:[
     {operador:'Movistar', tipo:'CAC', nombre:'Movistar Megaplaza (demo)', direccion:'Av. Mendiola 3698', distrito:'Independencia', lat:-11.9946, lon:-77.0610, activo:true},
     {operador:'Claro', tipo:'CAC', nombre:'CAC Plaza Norte (demo)', direccion:'Av. Mendiola 1400', distrito:'Independencia', lat:-12.0064, lon:-77.0580, activo:true},
@@ -318,7 +324,7 @@ async function boot(){
   if (DEMO){
     document.getElementById('login').style.display='none';
     me = {email:'demo@gridretail'}; myRol='admin';
-    D.clusters=DEMO_DATA.clusters; D.tex=DEMO_DATA.tex; D.operadores=DEMO_DATA.operadores; D.locales=DEMO_DATA.locales;
+    D.clusters=DEMO_DATA.clusters; D.tex=DEMO_DATA.tex; D.operadores=DEMO_DATA.operadores; D.locales=DEMO_DATA.locales; D.mex=DEMO_DATA.mex||[];
     D.clusters.forEach(c=>{ c.mejor_tienda = c.mejor_tienda || (c.nombre.includes('Huandoy')?'TE HUANDOY (demo)':'TE NARANJAL (demo)'); });
     alignClusters();
     startApp(); return;
@@ -347,14 +353,16 @@ async function afterLogin(){
   startApp();
 }
 async function loadAll(){
-  const [c,t,o,l,cfg] = await Promise.all([
+  const [c,t,o,l,cfg,mx] = await Promise.all([
     sb.from('clusters').select('*').order('score',{ascending:false}),
     sb.from('tiendas_tex').select('*'),
     sb.from('operadores').select('*').eq('activo', true),
     sb.from('locales').select('*').order('created_at',{ascending:false}),
-    sb.from('app_config').select('*').eq('key','pesos_scoring').single()
+    sb.from('app_config').select('*').eq('key','pesos_scoring').single(),
+    sb.from('mex_tiendas').select('*')
   ]);
   D.clusters=c.data||[]; D.tex=t.data||[]; D.operadores=o.data||[]; D.locales=l.data||[];
+  D.mex=(mx&&mx.data)||[];
   if (cfg.data) D.pesos = cfg.data.value;
   alignClusters();
   sb.from('app_config').select('value').eq('key','google_maps_key').maybeSingle().then(({data})=>{ if(data&&data.value&&String(data.value).length>10) GKEY=data.value; });
@@ -396,6 +404,7 @@ function initMap(){
   layers.clusters = L.layerGroup().addTo(map);
   layers.tex = L.layerGroup();
   layers.ops = L.layerGroup().addTo(map);
+  layers.mex = L.layerGroup().addTo(map);
   map.on('zoomend', ()=>drawMap());
   map.on('click', async e=>{
     if (document.getElementById('mNuevo').classList.contains('open') && pickingCoord){
@@ -418,7 +427,7 @@ function initMap(){
 }
 function renderAll(){ drawMap(); renderPanel(); }
 function drawMap(){
-  layers.locales.clearLayers(); layers.clusters.clearLayers(); layers.tex.clearLayers(); layers.ops.clearLayers();
+  layers.locales.clearLayers(); layers.clusters.clearLayers(); layers.tex.clearLayers(); layers.ops.clearLayers(); layers.mex.clearLayers();
   const zoomAlto = map.getZoom() >= 14;
   if (layerOn.clusters) D.clusters.forEach(c=>{
     if (c.lat==null) return;
@@ -433,16 +442,17 @@ function drawMap(){
       .addTo(layers.clusters);
   });
   const CALCOLOR = {CONSOLIDADO:'#1A7F37', PERIFERICO:'#B45309', NO_TELCO:'#C0392B'};
+  /* venta de referencia: usa el periodo mas reciente cargado (nov/dic 2026) y cae a may/jun si aun no se cargo */
   if (layerOn.tex) D.tex.forEach(t=>{
     if (t.lat==null) return;
-    const v=((t.ss_mayo||0)+(t.ss_junio||0))/2;
+    const v=ventaTex(t);
     const r = Math.max(3.5,Math.sqrt(v)*0.6);
     // anillo de calidad de microcluster (veredicto Fase 3)
     if (t.calidad_micro && !t.cerrada){
       L.circleMarker([t.lat,t.lon],{radius:r+3.5,color:CALCOLOR[t.calidad_micro]||'#9aa',weight:2.2,fill:false,interactive:false}).addTo(layers.tex);
     }
     const el = L.circleMarker([t.lat,t.lon],{radius:r,color:'#fff',weight:1,fillColor:t.cerrada?'#C0392B':OPCOLOR.Entel,fillOpacity:.85});
-    el.bindTooltip('<b>'+esc(t.nombre)+'</b><br>'+esc(t.direccion||t.eje||'')+'<br>SS may '+(t.ss_mayo??'—')+' → jun '+(t.ss_junio??'—')+(t.fraude?' ⚠️':'')+(t.cerrada?' · CERRADA':'')+
+    el.bindTooltip('<b>'+esc(t.nombre)+'</b><br>'+esc(t.direccion||t.eje||'')+'<br>'+ventaLabel(t)+(t.fraude?' ⚠️':'')+(t.cerrada?' · CERRADA':'')+
       (t.calidad_micro?'<br><b style="color:'+(CALCOLOR[t.calidad_micro]||'#666')+'">Micro: '+esc(t.calidad_micro)+'</b>'+(t.calidad_detalle?'<br><span style="color:#9aa">'+esc(String(t.calidad_detalle).slice(0,90))+'</span>':''):''));
     el.addTo(layers.tex);
   });
@@ -461,11 +471,27 @@ function drawMap(){
     mk.on('click', ()=>openDetail(lc.id));
     mk.addTo(layers.locales);
   });
+  if (layerOn.mex) (D.mex||[]).forEach(m=>{
+    if (m.lat==null) return;
+    const abierta = (m.estado||'abierta')==='abierta';
+    const ic = L.divIcon({className:'', html:'<div class="mexicon'+(abierta?'':' obra')+'">MEX</div>', iconSize:[34,20], iconAnchor:[17,10]});
+    L.marker([m.lat,m.lon],{icon:ic, zIndexOffset:900})
+      .bindTooltip('<b>'+esc(m.nombre)+'</b> · '+esc(m.operador_socio||'Gridtel')+'<br>'+esc(m.direccion||'')+
+        '<br>'+(abierta?'🟢 Abierta':'🟧 '+esc(m.estado||''))+(m.fecha_apertura?' desde '+esc(m.fecha_apertura):'')+
+        (m.notas?'<br><span style="color:#9aa">'+esc(String(m.notas).slice(0,100))+'</span>':''))
+      .addTo(layers.mex);
+  });
   if (layerOn.locales){ if(!map.hasLayer(layers.locales)) layers.locales.addTo(map); } else map.removeLayer(layers.locales);
   if (layerOn.clusters){ if(!map.hasLayer(layers.clusters)) layers.clusters.addTo(map); } else map.removeLayer(layers.clusters);
   if (layerOn.tex){ if(!map.hasLayer(layers.tex)) layers.tex.addTo(map); } else map.removeLayer(layers.tex);
+  if (layerOn.mex){ if(!map.hasLayer(layers.mex)) layers.mex.addTo(map); } else map.removeLayer(layers.mex);
 }
 function recColor(r){ return r==='ABRIR PRIORITARIO'?'#1A7F37':(r==='ABRIR'?'#0B6BCB':(r==='EVALUAR EN CAMPO'?'#B45309':'#98A1B3')); }
+function ventaTex(t){ return t.ss_nov ?? t.ss_dic ?? ((t.ss_mayo||0)+(t.ss_junio||0))/2; }
+function ventaLabel(t){
+  if (t.ss_nov!=null || t.ss_dic!=null) return 'SS nov '+(t.ss_nov??'—')+' → dic '+(t.ss_dic??'—');
+  return 'SS may '+(t.ss_mayo??'—')+' → jun '+(t.ss_junio??'—');
+}
 
 /* chips */
 document.addEventListener('click', e=>{
@@ -591,7 +617,7 @@ function computeScore(lc){
     const clusterScore = best && wCl>0 ? Math.min(100, 40 + ((Number(best.score)||50) - 40)*wCl) : 40;
     let bestTexEff = 0;
     D.tex.forEach(t=>{ if(t.lat==null||t.cerrada)return; const d=distKm(lc.lat,lc.lon,t.lat,t.lon);
-      if(d<0.5){ let v=((t.ss_mayo||0)+(t.ss_junio||0))/2; if(t.fraude)v*=0.55;
+      if(d<0.5){ let v=ventaTex(t); if(t.fraude)v*=0.55;
         const wT = d<=0.15 ? 1 : 0.6;   // dentro del microcluster real vs. referencia del eje
         bestTexEff=Math.max(bestTexEff, v*wT);} });
     texN = Math.min(100, bestTexEff/200*100);
